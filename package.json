@@ -1,0 +1,10 @@
+{
+  "name": "neighborly",
+  "version": "0.1.0",
+  "description": "A small open-source social network: profiles, friends, feed, likes, comments.",
+  "main": "server.js",
+  "license": "MIT",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" },
+  "dependencies": { "better-sqlite3": "^11.0.0", "express": "^4.19.2" }
+}
