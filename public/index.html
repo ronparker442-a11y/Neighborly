@@ -65,6 +65,7 @@ body.notposts #profside,body.notposts #composer{display:none}
 body.prof.notposts main>div{grid-template-columns:1fr}
 body.notposts #feed{grid-column:1}
 @media(max-width:720px){body.prof main>div{grid-template-columns:1fr}body.prof #profside,body.prof #composer,body.prof #feed{grid-column:1;grid-row:auto}}
+body.grouplist #composer,body.grouplist #feed,body.grouplist aside{display:none}
 .hidden{display:none}
 </style>
 </head>
@@ -75,12 +76,13 @@ body.notposts #feed{grid-column:1}
   <input id="name" placeholder="Your name" autocomplete="name">
   <input id="email" type="email" placeholder="Email" autocomplete="email">
   <input id="pw" type="password" placeholder="Password (8+ characters)" autocomplete="current-password">
+  <div class="row" style="margin-bottom:10px;justify-content:space-between"><label class="row" style="gap:6px"><input type="checkbox" id="remember" checked style="width:auto;margin:0"> Keep me signed in</label><button id="forgot" type="button" style="border:0;color:var(--mute);text-decoration:underline">Forgot password?</button></div>
   <div class="err" id="err" role="alert"></div>
   <div class="row"><button class="primary" id="signup">Create account</button><button id="signin">Sign in</button></div>
 </section>
 
 <div id="app" class="hidden">
-  <header><b>Neighborly</b><span><button id="viewme" aria-label="My profile"><span id="meav"></span> <span id="me"></span></button> <button id="out">Sign out</button></span></header>
+  <header><b>Neighborly</b><span class="row"><button id="navfeed">Feed</button><button id="navgroups">Groups</button></span><span><button id="viewme" aria-label="My profile"><span id="meav"></span> <span id="me"></span></button> <button id="out">Sign out</button></span></header>
   <main>
     <div>
       <div class="card" id="composer"><textarea id="body" rows="3" placeholder="What's on your mind?"></textarea>
@@ -105,11 +107,23 @@ body.notposts #feed{grid-column:1}
 <label for="pgender">Gender</label><input id="pgender" maxlength="40" style="margin:4px 0 10px">
 <label for="pwtitle">Job title</label><input id="pwtitle" maxlength="60" style="margin:4px 0 10px">
 <label for="pwplace">Workplace</label><input id="pwplace" maxlength="60" style="margin:4px 0 10px">
+<button id="newcode" style="margin-bottom:10px">Make a new recovery code</button>
 <div class="err" id="perr" role="alert"></div>
 <div class="row"><button class="primary" id="psave">Save profile</button><button id="pcancel">Cancel</button></div></div></dialog>
+<dialog id="resetdlg"><div style="width:min(380px,82vw)"><h2 style="margin:0 0 8px">Reset your password</h2>
+<p class="when">Enter your email and the recovery code you saved when you signed up.</p>
+<input id="remail" type="email" placeholder="Email" style="margin-bottom:10px" autocomplete="email">
+<input id="rcode" placeholder="Recovery code (xxxx-xxxx-xxxx-xxxx)" style="margin-bottom:10px" autocomplete="off">
+<input id="rpw" type="password" placeholder="New password (8+ characters)" style="margin-bottom:10px" autocomplete="new-password">
+<div class="err" id="rerr" role="alert"></div>
+<div class="row"><button class="primary" id="rgo">Reset password</button><button id="rcancel">Cancel</button></div></div></dialog>
+<dialog id="codebox"><div style="width:min(380px,82vw)"><h2 style="margin:0 0 8px">Save your recovery code</h2>
+<p>If you ever forget your password, this code is the only way back in. It is shown once, so write it down or save it somewhere safe.</p>
+<div class="card" style="font-family:monospace;font-size:1.25rem;text-align:center;user-select:all" id="codeval"></div>
+<div class="row"><button id="codecopy">Copy</button><button class="primary" id="codedone">I have saved it</button></div></div></dialog>
 <script>
 const $ = (id) => document.getElementById(id);
-let token = null; try { token = localStorage.getItem('token'); } catch {}
+let token = null; try { token = localStorage.getItem('token') || sessionStorage.getItem('token'); } catch {}
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ago = (t) => { const m = Math.max(0, (Date.now() - t) / 6e4 | 0); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? (m / 60 | 0) + ' h ago' : (m / 1440 | 0) + ' d ago'; };
 
@@ -119,27 +133,39 @@ async function api(path, method = 'GET', data) {
   if (!r.ok) { if (r.status === 401 && token) logout(); throw new Error(j.error || 'Something went wrong.'); }
   return j;
 }
-function logout() { try { localStorage.removeItem('token'); } catch {} token = null; view = 'feed'; $('app').classList.add('hidden'); $('auth').classList.remove('hidden'); }
-async function enter(res) { token = res.token || token; try { localStorage.setItem('token', token); } catch {} $('auth').classList.add('hidden'); $('app').classList.remove('hidden'); setMe(res.user); api('/me').then(setMe); loadFeed(); loadPeople(); }
+function store(t, remember) { try { (remember ? localStorage : sessionStorage).setItem('token', t); (remember ? sessionStorage : localStorage).removeItem('token'); } catch {} }
+function logout() { try { localStorage.removeItem('token'); sessionStorage.removeItem('token'); } catch {} token = null; view = 'feed'; $('app').classList.add('hidden'); $('auth').classList.remove('hidden'); }
+async function enter(res) { if (res.token) { token = res.token; store(token, res.remember); } $('auth').classList.add('hidden'); $('app').classList.remove('hidden'); setMe(res.user); api('/me').then(setMe); loadFeed(); loadPeople(); }
 async function authenticate(kind) {
   $('err').textContent = '';
-  try { enter(await api(kind === 'up' ? '/register' : '/login', 'POST', { name: $('name').value, email: $('email').value, password: $('pw').value })); }
-  catch (e) { $('err').textContent = e.message; }
+  try {
+    const remember = $('remember').checked;
+    const res = await api(kind === 'up' ? '/register' : '/login', 'POST', { name: $('name').value, email: $('email').value, password: $('pw').value, remember });
+    enter({ ...res, remember });
+    if (res.recoveryCode) showCode(res.recoveryCode);
+  } catch (e) { $('err').textContent = e.message; }
 }
 $('signup').onclick = () => authenticate('up');
 $('signin').onclick = () => authenticate('in');
 $('out').onclick = logout;
 
 async function loadFeed() {
-  let posts = await api('/feed'), friendList = [];
+  document.body.classList.toggle('grouplist', view === 'groups');
+  if (view === 'groups') return renderGroups();
+  let posts, friendList = [];
+  if (view === 'group') { gdata = await api(`/groups/${gid}`); posts = gdata.member ? await api(`/groups/${gid}/feed`) : []; }
+  else posts = await api('/feed');
   if (view === 'me') {
     posts = posts.filter((p) => p.author_id === ME.id);
     friendList = (await api('/people')).filter((p) => p.status === 'friends'); const friends = friendList.length;
     $('profcard').innerHTML = profHead(friends);
     $('profside').innerHTML = tab === 'posts' ? details(ME) : '';
-  } else { $('profcard').innerHTML = ''; $('profside').innerHTML = ''; }
+  } else { $('profcard').innerHTML = view === 'group' ? groupHead(gdata) : ''; $('profside').innerHTML = ''; }
   document.body.classList.toggle('prof', view === 'me');
   document.body.classList.toggle('notposts', view === 'me' && tab !== 'posts');
+  $('composer').classList.toggle('hidden', view === 'group' && !gdata.member);
+  $('body').placeholder = view === 'group' ? `Share with ${gdata.name}` : "What's on your mind?";
+  if (view === 'group' && !gdata.member) { $('feed').innerHTML = '<div class="card">Join this group to see and share posts.</div>'; return; }
   if (view === 'me' && tab !== 'posts') { $('feed').innerHTML = tabBody(tab, posts, friendList); return; }
   $('feed').innerHTML = posts.length ? posts.map((p) => `
     <article class="card post${p.event ? ' event' : ''}" data-id="${p.id}">
@@ -173,7 +199,7 @@ $('post').onclick = async () => {
   const body = $('body').value, ev = evOn ? { title: $('evtitle').value, when: new Date($('evwhen').value).getTime(), where: $('evwhere').value } : null;
   if (!ev && !body.trim() && !pics.length) return;
   $('everr').textContent = '';
-  try { await api('/posts', 'POST', { body, event: ev, images: pics }); } catch (e) { $('everr').textContent = e.message; return; }
+  try { await api('/posts', 'POST', { body, event: ev, images: pics, groupId: view === 'group' ? gid : undefined }); } catch (e) { $('everr').textContent = e.message; return; }
   pics = []; drawThumbs(); $('body').value = ''; $('evtitle').value = ''; $('evwhen').value = ''; $('evwhere').value = '';
   if (evOn) $('evtoggle').click();
   loadFeed();
@@ -184,15 +210,57 @@ function avatar(src, name, size = '') {
   return src ? `<img class="${cls}" alt="" src="${esc(src)}">` : `<span class="${cls}" aria-hidden="true">${esc((name || '?').trim().charAt(0).toUpperCase())}</span>`;
 }
 const fmtWhen = (t) => new Date(t).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-let ME = null, view = 'feed', tab = 'posts';
+let ME = null, view = 'feed', tab = 'posts', gid = 0, gdata = null;
 function setMe(u) { ME = u; $('me').textContent = u.name; $('meav').innerHTML = avatar(u.avatar, u.name, 'sm'); }
 
 $('viewme').onclick = () => { view = 'me'; tab = 'posts'; loadFeed(); window.scrollTo(0, 0); };
-$('profcard').onclick = (e) => {
-  const t = e.target.closest('[data-tab]');
+$('navfeed').onclick = () => { view = 'feed'; loadFeed(); };
+$('navgroups').onclick = () => { view = 'groups'; loadFeed(); };
+
+async function renderGroups() {
+  document.body.classList.remove('prof', 'notposts'); $('profside').innerHTML = '';
+  const gs = await api('/groups'), mine = gs.filter((g) => g.member), other = gs.filter((g) => !g.member);
+  const row = (g) => `<div class="person"><span><b>${esc(g.name)}</b><div class="when">${g.memberCount} ${g.memberCount === 1 ? 'member' : 'members'}${g.description ? ', ' + esc(g.description) : ''}</div></span><button data-gopen="${g.id}">${g.member ? 'Open' : 'View'}</button></div>`;
+  $('profcard').innerHTML = `<section class="card"><b>Create a group</b><input id="gname" placeholder="Group name" maxlength="60" style="margin:8px 0"><input id="gdesc" placeholder="What is it about?" maxlength="300" style="margin-bottom:8px"><button class="primary" id="gcreate">Create group</button></section>
+    <section class="card"><b>Your groups</b>${mine.length ? mine.map(row).join('') : '<p class="when">You have not joined any groups yet.</p>'}</section>
+    <section class="card"><b>Discover groups</b>${other.length ? other.map(row).join('') : '<p class="when">No other groups yet.</p>'}</section>`;
+}
+function groupHead(g) {
+  const n = g.members.length;
+  return `<section class="card"><div class="head" style="justify-content:space-between;flex-wrap:wrap"><div><h2 style="margin:0">${esc(g.name)}</h2><div class="when">${n} ${n === 1 ? 'member' : 'members'}</div>${g.description ? `<p style="margin:6px 0 0">${esc(g.description)}</p>` : ''}</div>
+    <div class="row"><button id="gback">All groups</button>${g.owner ? '<button id="gdelete">Delete group</button>' : g.member ? '<button id="gleave">Leave</button>' : '<button class="primary" id="gjoin">Join group</button>'}</div></div>
+    <div class="row" style="margin-top:10px">${g.members.slice(0, 12).map((m) => `<span title="${esc(m.name)}">${avatar(m.avatar, m.name, 'sm')}</span>`).join('')}</div></section>`;
+}
+$('profcard').onclick = async (e) => {
+  const t = e.target.closest('[data-tab]'), go = e.target.closest('[data-gopen]'), id = e.target.id;
   if (t) { tab = t.dataset.tab; loadFeed(); }
-  if (e.target.id === 'pedit') openEdit();
-  if (e.target.id === 'pback') { view = 'feed'; loadFeed(); }
+  if (go) { gid = +go.dataset.gopen; view = 'group'; loadFeed(); window.scrollTo(0, 0); }
+  if (id === 'pedit') openEdit();
+  if (id === 'pback') { view = 'feed'; loadFeed(); }
+  try {
+    if (id === 'gcreate') { const g = await api('/groups', 'POST', { name: $('gname').value, description: $('gdesc').value }); gid = g.id; view = 'group'; loadFeed(); }
+    if (id === 'gback') { view = 'groups'; loadFeed(); }
+    if (id === 'gjoin') { await api(`/groups/${gid}/join`, 'POST'); loadFeed(); }
+    if (id === 'gleave') { await api(`/groups/${gid}/join`, 'DELETE'); loadFeed(); }
+    if (id === 'gdelete' && confirm('Delete this group and all of its posts?')) { await api(`/groups/${gid}`, 'DELETE'); view = 'groups'; loadFeed(); }
+  } catch (err) { alert(err.message); }
+};
+
+function showCode(c) { $('codeval').textContent = c; $('codebox').showModal(); }
+$('codebox').addEventListener('cancel', (e) => e.preventDefault());
+$('codecopy').onclick = () => { try { navigator.clipboard.writeText($('codeval').textContent); $('codecopy').textContent = 'Copied'; } catch {} };
+$('codedone').onclick = () => { $('codebox').close(); $('codecopy').textContent = 'Copy'; };
+$('forgot').onclick = () => { $('remail').value = $('email').value; $('rerr').textContent = ''; $('resetdlg').showModal(); };
+$('rcancel').onclick = () => $('resetdlg').close();
+$('rgo').onclick = async () => {
+  try {
+    const r = await api('/reset', 'POST', { email: $('remail').value, code: $('rcode').value, password: $('rpw').value });
+    $('resetdlg').close(); $('pw').value = ''; $('rcode').value = ''; $('rpw').value = ''; showCode(r.recoveryCode);
+  } catch (e) { $('rerr').textContent = e.message; }
+};
+$('newcode').onclick = async () => {
+  if (!confirm('This replaces your old recovery code. Continue?')) return;
+  try { showCode((await api('/me/recovery', 'POST')).recoveryCode); } catch (e) { $('perr').textContent = e.message; }
 };
 
 let evOn = false;
