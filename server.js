@@ -28,6 +28,7 @@ CREATE INDEX IF NOT EXISTS posts_group ON posts(group_id, created);
 
 addCol('grps', 'cover', "TEXT NOT NULL DEFAULT ''");
 addCol('grps', 'rules', "TEXT NOT NULL DEFAULT ''");
+db.exec('CREATE TABLE IF NOT EXISTS grp_invites (group_id INTEGER NOT NULL, user_id INTEGER NOT NULL, invited_by INTEGER NOT NULL, created INTEGER NOT NULL, PRIMARY KEY (group_id, user_id))');
 db.exec('CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT)');
 // Use the SECRET env var if set; otherwise create one once and keep it in the database so logins survive restarts.
 function getSecret() {
@@ -242,6 +243,30 @@ app.get('/api/groups/:id', auth, (req, res) => {
   const members = db.prepare('SELECT u.id, u.name, u.avatar FROM grp_members m JOIN users u ON u.id=m.user_id WHERE m.group_id=? ORDER BY m.joined LIMIT 100').all(g.id);
   res.json({ ...g, members: members.map((m) => ({ ...m, admin: m.id === g.ownerId })) });
 });
+// Invitations: members can invite their own friends; the invited person accepts (joins) or declines from the Groups page.
+const areFriends = (a, b) => !!db.prepare("SELECT 1 FROM friendships WHERE status='accepted' AND ((a=? AND b=?) OR (a=? AND b=?))").get(a, b, b, a);
+app.get('/api/invites', auth, (req, res) => {
+  res.json(db.prepare('SELECT g.id, g.name, g.description, u.name AS invitedBy FROM grp_invites i JOIN grps g ON g.id=i.group_id JOIN users u ON u.id=i.invited_by WHERE i.user_id=? ORDER BY i.created DESC').all(req.user.id));
+});
+app.get('/api/groups/:id/invitable', auth, (req, res) => {
+  const me = req.user.id, gid = +req.params.id;
+  if (!isMember(gid, me)) return res.status(403).json({ error: 'Join this group to invite friends.' });
+  res.json(db.prepare(`SELECT u.id, u.name, u.avatar, (SELECT COUNT(*) FROM grp_invites WHERE group_id=@g AND user_id=u.id) AS invited
+    FROM users u WHERE u.id IN (SELECT CASE WHEN a=@me THEN b ELSE a END FROM friendships WHERE status='accepted' AND (a=@me OR b=@me))
+    AND u.id NOT IN (SELECT user_id FROM grp_members WHERE group_id=@g) ORDER BY u.name`).all({ me, g: gid }).map((u) => ({ ...u, invited: !!u.invited })));
+});
+app.post('/api/groups/:id/invite', auth, (req, res) => {
+  const me = req.user.id, gid = +req.params.id, uid = +req.body.userId;
+  if (!isMember(gid, me)) return res.status(403).json({ error: 'Join this group to invite friends.' });
+  if (!uid || !areFriends(me, uid)) return res.status(400).json({ error: 'You can only invite your friends.' });
+  if (isMember(gid, uid)) return res.status(400).json({ error: 'They are already in this group.' });
+  db.prepare('INSERT OR IGNORE INTO grp_invites (group_id,user_id,invited_by,created) VALUES (?,?,?,?)').run(gid, uid, me, Date.now());
+  res.json({ ok: true });
+});
+app.post('/api/groups/:id/invite/decline', auth, (req, res) => {
+  db.prepare('DELETE FROM grp_invites WHERE group_id=? AND user_id=?').run(req.params.id, req.user.id);
+  res.json({ ok: true });
+});
 app.put('/api/groups/:id', auth, (req, res) => {
   const g = groupInfo(+req.params.id, req.user.id), b = req.body;
   if (!g) return res.status(404).json({ error: 'Group not found.' });
@@ -256,6 +281,7 @@ app.put('/api/groups/:id', auth, (req, res) => {
 app.post('/api/groups/:id/join', auth, (req, res) => {
   if (!groupInfo(+req.params.id, req.user.id)) return res.status(404).json({ error: 'Group not found.' });
   db.prepare('INSERT OR IGNORE INTO grp_members (group_id,user_id,joined) VALUES (?,?,?)').run(req.params.id, req.user.id, Date.now());
+  db.prepare('DELETE FROM grp_invites WHERE group_id=? AND user_id=?').run(req.params.id, req.user.id);
   res.json({ ok: true });
 });
 app.delete('/api/groups/:id/join', auth, (req, res) => {
@@ -274,6 +300,7 @@ app.delete('/api/groups/:id', auth, (req, res) => {
     for (const t of ['likes', 'going', 'comments']) db.prepare(`DELETE FROM ${t} WHERE post_id IN (${ids})`).run(g.id);
     db.prepare('DELETE FROM posts WHERE group_id=?').run(g.id);
     db.prepare('DELETE FROM grp_members WHERE group_id=?').run(g.id);
+    db.prepare('DELETE FROM grp_invites WHERE group_id=?').run(g.id);
     db.prepare('DELETE FROM grps WHERE id=?').run(g.id);
   })();
   res.json({ ok: true });
