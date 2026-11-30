@@ -168,8 +168,9 @@ async function loadFeed() {
   if (view === 'me') {
     posts = posts.filter((p) => p.author_id === ME.id);
     friendList = (await api('/people')).filter((p) => p.status === 'friends'); const friends = friendList.length;
+    myGroups = await api('/groups');
     $('profcard').innerHTML = profHead(friends);
-    $('profside').innerHTML = tab === 'posts' ? details(ME) : '';
+    $('profside').innerHTML = tab === 'posts' ? details(ME) + groupsCard('Groups you created', myGroups.filter((g) => g.owner), 'None yet. Use the Groups button to create one.') : '';
   } else { $('profcard').innerHTML = view === 'group' ? groupHead(gdata) : ''; $('profside').innerHTML = ''; }
   document.body.classList.toggle('prof', view === 'me');
   document.body.classList.toggle('notposts', view === 'me' && tab !== 'posts');
@@ -220,7 +221,7 @@ function avatar(src, name, size = '') {
   return src ? `<img class="${cls}" alt="" src="${esc(src)}">` : `<span class="${cls}" aria-hidden="true">${esc((name || '?').trim().charAt(0).toUpperCase())}</span>`;
 }
 const fmtWhen = (t) => new Date(t).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-let ME = null, view = 'feed', tab = 'posts', gid = 0, gdata = null, gtab = 'discussion';
+let ME = null, view = 'feed', tab = 'posts', gid = 0, gdata = null, gtab = 'discussion', myGroups = [];
 function setMe(u) { ME = u; $('me').textContent = u.name; $('meav').innerHTML = avatar(u.avatar, u.name, 'sm'); }
 
 $('viewme').onclick = () => { view = 'me'; tab = 'posts'; loadFeed(); window.scrollTo(0, 0); };
@@ -260,6 +261,15 @@ function groupBody(g, posts) {
   }
   return null;
 }
+function groupsCard(title, list, empty) {
+  return `<section class="card"><b>${title}</b>${list.length ? list.map((g) => `<div class="person"><span><b>${esc(g.name)}</b><div class="when">${g.memberCount} ${g.memberCount === 1 ? 'member' : 'members'}</div></span><button data-gopen="${g.id}">Open</button></div>`).join('') : `<p class="when">${empty}</p>`}</section>`;
+}
+const openGroupClick = (e) => {
+  const go = e.target.closest('[data-gopen]');
+  if (go) { gid = +go.dataset.gopen; gtab = 'discussion'; view = 'group'; loadFeed(); window.scrollTo(0, 0); }
+};
+$('profside').addEventListener('click', openGroupClick);
+$('feed').addEventListener('click', openGroupClick);
 let gpendingCover;
 function openGroupEdit() {
   gpendingCover = undefined; $('geerr').textContent = '';
@@ -424,7 +434,7 @@ $('postfile').onchange = async (e) => {
 
 function profHead(friends) {
   const cov = ME.cover ? `background-image:url(${esc(ME.cover)})` : '';
-  const tabs = [['posts', 'Posts'], ['about', 'About'], ['friends', 'Friends'], ['photos', 'Photos']];
+  const tabs = [['posts', 'Posts'], ['about', 'About'], ['friends', 'Friends'], ['groups', 'Groups'], ['photos', 'Photos']];
   return `<section class="card" style="padding:0;overflow:hidden">
     <div class="cover" style="height:clamp(140px,30vw,290px);${cov}"></div>
     <div class="phead">${avatar(ME.avatar, ME.name, 'xl')}
@@ -442,6 +452,7 @@ function details(u) {
   return `<section class="card"><b>Personal details</b>${bd || u.status || u.gender ? row('Birthday', bd) + row('Relationship', u.status) + row('Gender', u.gender) : none}</section><section class="card"><b>Work</b>${work ? row('Job', work) : none}</section>`;
 }
 function tabBody(t, posts, fl) {
+  if (t === 'groups') return groupsCard('Groups you created', myGroups.filter((g) => g.owner), 'None yet. Use the Groups button to create one.') + groupsCard('Groups you joined', myGroups.filter((g) => g.member && !g.owner), 'You have not joined any other groups yet.');
   if (t === 'about') return details(ME);
   if (t === 'friends') return `<section class="card"><b>Friends</b>${fl.length ? fl.map((p) => `<div class="person"><span class="head">${avatar(p.avatar, p.name, 'sm')}${esc(p.name)}</span></div>`).join('') : '<p class="when">No friends yet. Go back to the feed and search People.</p>'}</section>`;
   const imgs = posts.flatMap((p) => p.images);
