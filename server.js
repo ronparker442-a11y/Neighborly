@@ -26,6 +26,8 @@ CREATE TABLE IF NOT EXISTS grp_members (group_id INTEGER NOT NULL, user_id INTEG
 CREATE INDEX IF NOT EXISTS posts_group ON posts(group_id, created);
 `);
 
+addCol('grps', 'cover', "TEXT NOT NULL DEFAULT ''");
+addCol('grps', 'rules', "TEXT NOT NULL DEFAULT ''");
 db.exec('CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT)');
 // Use the SECRET env var if set; otherwise create one once and keep it in the database so logins survive restarts.
 function getSecret() {
@@ -218,10 +220,11 @@ app.delete('/api/friends/:id', auth, (req, res) => {
 
 // Groups: anyone can create one; names and descriptions are public, posts are for members only.
 const groupInfo = (id, me) => {
-  const g = db.prepare(`SELECT g.id, g.name, g.description, g.owner_id,
+  const g = db.prepare(`SELECT g.id, g.name, g.description, g.rules, g.cover, g.created, g.owner_id,
+    (SELECT name FROM users WHERE id=g.owner_id) AS ownerName,
     (SELECT COUNT(*) FROM grp_members WHERE group_id=g.id) AS memberCount,
     (SELECT COUNT(*) FROM grp_members WHERE group_id=g.id AND user_id=?) AS member FROM grps g WHERE g.id=?`).get(me, id);
-  return g && { id: g.id, name: g.name, description: g.description, memberCount: g.memberCount, member: !!g.member, owner: g.owner_id === me };
+  return g && { id: g.id, name: g.name, description: g.description, rules: g.rules, cover: g.cover, created: g.created, ownerId: g.owner_id, ownerName: g.ownerName, memberCount: g.memberCount, member: !!g.member, owner: g.owner_id === me };
 };
 app.post('/api/groups', auth, (req, res) => {
   const name = clean(req.body.name, 60), description = clean(req.body.description, 300);
@@ -237,7 +240,18 @@ app.get('/api/groups/:id', auth, (req, res) => {
   const g = groupInfo(+req.params.id, req.user.id);
   if (!g) return res.status(404).json({ error: 'Group not found.' });
   const members = db.prepare('SELECT u.id, u.name, u.avatar FROM grp_members m JOIN users u ON u.id=m.user_id WHERE m.group_id=? ORDER BY m.joined LIMIT 100').all(g.id);
-  res.json({ ...g, members });
+  res.json({ ...g, members: members.map((m) => ({ ...m, admin: m.id === g.ownerId })) });
+});
+app.put('/api/groups/:id', auth, (req, res) => {
+  const g = groupInfo(+req.params.id, req.user.id), b = req.body;
+  if (!g) return res.status(404).json({ error: 'Group not found.' });
+  if (!g.owner) return res.status(403).json({ error: 'Only the group owner can edit it.' });
+  const name = clean(b.name, 60);
+  if (!name) return res.status(400).json({ error: 'Give your group a name.' });
+  const set = { name, description: clean(b.description, 300), rules: clean(b.rules, 1000) };
+  if ('cover' in b) set.cover = jpeg(b.cover, 300000);
+  db.prepare(`UPDATE grps SET ${Object.keys(set).map((k) => `${k}=@${k}`).join(',')} WHERE id=@id`).run({ ...set, id: g.id });
+  res.json(groupInfo(g.id, req.user.id));
 });
 app.post('/api/groups/:id/join', auth, (req, res) => {
   if (!groupInfo(+req.params.id, req.user.id)) return res.status(404).json({ error: 'Group not found.' });
