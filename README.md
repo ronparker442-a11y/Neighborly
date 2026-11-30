@@ -1,7 +1,7 @@
 # Neighborly
 
 A friends-only social network: accounts, friend requests, a chronological feed, photo posts, events with RSVPs,
-likes, comments, and profiles (photo, cover, bio, personal details, work).
+likes, comments, profiles (photo, cover, bio, personal details, work), groups, "keep me signed in", and password reset with a one-time recovery code.
 Node + Express + SQLite on the back end, one static HTML file on the front end. MIT licensed.
 
 ## Run it
