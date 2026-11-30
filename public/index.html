@@ -110,6 +110,14 @@ body.grouplist #composer,body.grouplist #feed,body.grouplist aside{display:none}
 <button id="newcode" style="margin-bottom:10px">Make a new recovery code</button>
 <div class="err" id="perr" role="alert"></div>
 <div class="row"><button class="primary" id="psave">Save profile</button><button id="pcancel">Cancel</button></div></div></dialog>
+<dialog id="gdlg"><div style="width:min(420px,82vw)"><h2 style="margin:0 0 12px">Edit group</h2>
+<div id="gcovprev" class="cover" style="height:90px;border-radius:8px;margin-bottom:8px"></div>
+<div class="row" style="margin-bottom:12px"><button id="gcover">Upload cover photo</button><button id="grmcover">Remove cover</button><input id="gcoverfile" type="file" accept="image/*" class="hidden"></div>
+<label for="gename">Name</label><input id="gename" maxlength="60" style="margin:4px 0 10px">
+<label for="gedesc">Description</label><textarea id="gedesc" rows="3" maxlength="300" style="margin:4px 0 10px"></textarea>
+<label for="gerules">Group rules</label><textarea id="gerules" rows="4" maxlength="1000" style="margin:4px 0 10px"></textarea>
+<div class="err" id="geerr" role="alert"></div>
+<div class="row"><button class="primary" id="gesave">Save group</button><button id="gecancel">Cancel</button></div></div></dialog>
 <dialog id="resetdlg"><div style="width:min(380px,82vw)"><h2 style="margin:0 0 8px">Reset your password</h2>
 <p class="when">Enter your email and the recovery code you saved when you signed up.</p>
 <input id="remail" type="email" placeholder="Email" style="margin-bottom:10px" autocomplete="email">
@@ -163,9 +171,9 @@ async function loadFeed() {
   } else { $('profcard').innerHTML = view === 'group' ? groupHead(gdata) : ''; $('profside').innerHTML = ''; }
   document.body.classList.toggle('prof', view === 'me');
   document.body.classList.toggle('notposts', view === 'me' && tab !== 'posts');
-  $('composer').classList.toggle('hidden', view === 'group' && !gdata.member);
+  $('composer').classList.toggle('hidden', view === 'group' && (!gdata.member || gtab !== 'discussion'));
   $('body').placeholder = view === 'group' ? `Share with ${gdata.name}` : "What's on your mind?";
-  if (view === 'group' && !gdata.member) { $('feed').innerHTML = '<div class="card">Join this group to see and share posts.</div>'; return; }
+  if (view === 'group') { const gb = groupBody(gdata, posts); if (gb !== null) { $('feed').innerHTML = gb; return; } }
   if (view === 'me' && tab !== 'posts') { $('feed').innerHTML = tabBody(tab, posts, friendList); return; }
   $('feed').innerHTML = posts.length ? posts.map((p) => `
     <article class="card post${p.event ? ' event' : ''}" data-id="${p.id}">
@@ -210,7 +218,7 @@ function avatar(src, name, size = '') {
   return src ? `<img class="${cls}" alt="" src="${esc(src)}">` : `<span class="${cls}" aria-hidden="true">${esc((name || '?').trim().charAt(0).toUpperCase())}</span>`;
 }
 const fmtWhen = (t) => new Date(t).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-let ME = null, view = 'feed', tab = 'posts', gid = 0, gdata = null;
+let ME = null, view = 'feed', tab = 'posts', gid = 0, gdata = null, gtab = 'discussion';
 function setMe(u) { ME = u; $('me').textContent = u.name; $('meav').innerHTML = avatar(u.avatar, u.name, 'sm'); }
 
 $('viewme').onclick = () => { view = 'me'; tab = 'posts'; loadFeed(); window.scrollTo(0, 0); };
@@ -226,19 +234,64 @@ async function renderGroups() {
     <section class="card"><b>Discover groups</b>${other.length ? other.map(row).join('') : '<p class="when">No other groups yet.</p>'}</section>`;
 }
 function groupHead(g) {
-  const n = g.members.length;
-  return `<section class="card"><div class="head" style="justify-content:space-between;flex-wrap:wrap"><div><h2 style="margin:0">${esc(g.name)}</h2><div class="when">${n} ${n === 1 ? 'member' : 'members'}</div>${g.description ? `<p style="margin:6px 0 0">${esc(g.description)}</p>` : ''}</div>
-    <div class="row"><button id="gback">All groups</button>${g.owner ? '<button id="gdelete">Delete group</button>' : g.member ? '<button id="gleave">Leave</button>' : '<button class="primary" id="gjoin">Join group</button>'}</div></div>
-    <div class="row" style="margin-top:10px">${g.members.slice(0, 12).map((m) => `<span title="${esc(m.name)}">${avatar(m.avatar, m.name, 'sm')}</span>`).join('')}</div></section>`;
+  const n = g.members.length, cov = g.cover ? `background-image:url(${esc(g.cover)})` : '';
+  const since = new Date(g.created).toLocaleDateString([], { month: 'long', year: 'numeric' });
+  const tabs = [['discussion', 'Discussion'], ['about', 'About'], ['members', 'Members'], ['photos', 'Photos']];
+  const acts = g.owner ? '<button id="gedit">Edit group</button><button id="gdelete">Delete group</button>' : g.member ? '<button id="gleave">Leave</button>' : '<button class="primary" id="gjoin">Join group</button>';
+  return `<section class="card" style="padding:0;overflow:hidden">
+    <div class="cover" style="height:clamp(120px,26vw,240px);${cov}"></div>
+    <div style="padding:14px 20px"><div class="head" style="justify-content:space-between;flex-wrap:wrap;align-items:flex-start"><div><h2 style="margin:0">${esc(g.name)}</h2><div class="when">Group, ${n} ${n === 1 ? 'member' : 'members'}, created ${since}</div></div><div class="row"><button id="gback">All groups</button>${acts}</div></div>
+    <div class="row" style="margin-top:10px">${g.members.slice(0, 12).map((m) => `<span title="${esc(m.name)}">${avatar(m.avatar, m.name, 'sm')}</span>`).join('')}</div></div>
+    <nav class="tabs" aria-label="Group sections">${tabs.map(([k, l]) => `<button data-gtab="${k}" class="${gtab === k ? 'on' : ''}" aria-current="${gtab === k}">${l}</button>`).join('')}</nav></section>`;
 }
+// Returns HTML for the About / Members / Photos tabs, a join prompt for non-members, or null to show the normal discussion feed.
+function groupBody(g, posts) {
+  if (gtab === 'about') {
+    const since = new Date(g.created).toLocaleDateString([], { year: 'numeric', month: 'long', day: 'numeric' });
+    return `<section class="card"><b>About this group</b><p style="white-space:pre-wrap">${g.description ? esc(g.description) : 'No description yet.'}</p><div class="when">Created ${since} by ${esc(g.ownerName)}</div></section>${g.rules ? `<section class="card"><b>Group rules</b><p style="white-space:pre-wrap">${esc(g.rules)}</p></section>` : ''}`;
+  }
+  if (gtab === 'members') return `<section class="card"><b>Members, ${g.members.length}</b>${g.members.map((m) => `<div class="person"><span class="head">${avatar(m.avatar, m.name, 'sm')}${esc(m.name)}</span>${m.admin ? '<span class="when">Admin</span>' : ''}</div>`).join('')}</section>`;
+  if (!g.member) return '<div class="card">Join this group to see and share posts.</div>';
+  if (gtab === 'photos') {
+    const imgs = posts.flatMap((p) => p.images);
+    return `<section class="card"><b>Photos</b>${imgs.length ? `<div class="pgrid" style="margin-top:8px">${imgs.map((s) => `<img src="${esc(s)}" alt="">`).join('')}</div>` : '<p class="when">No photos yet.</p>'}</section>`;
+  }
+  return null;
+}
+let gpendingCover;
+function openGroupEdit() {
+  gpendingCover = undefined; $('geerr').textContent = '';
+  $('gename').value = gdata.name; $('gedesc').value = gdata.description || ''; $('gerules').value = gdata.rules || '';
+  $('gcovprev').style.backgroundImage = gdata.cover ? `url(${gdata.cover})` : '';
+  $('gdlg').showModal();
+}
+$('gcover').onclick = () => $('gcoverfile').click();
+$('grmcover').onclick = () => { gpendingCover = ''; $('gcovprev').style.backgroundImage = ''; };
+$('gcoverfile').onchange = async (e) => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f || !f.type.startsWith('image/')) return;
+  try { gpendingCover = await shrink(f, 1000, 370, 0.75); $('gcovprev').style.backgroundImage = `url(${gpendingCover})`; }
+  catch { $('geerr').textContent = "That file couldn't be read as an image."; }
+};
+$('gecancel').onclick = () => $('gdlg').close();
+$('gesave').onclick = async () => {
+  try {
+    const d = { name: $('gename').value, description: $('gedesc').value, rules: $('gerules').value };
+    if (gpendingCover !== undefined) d.cover = gpendingCover;
+    await api(`/groups/${gid}`, 'PUT', d); $('gdlg').close(); loadFeed();
+  } catch (e) { $('geerr').textContent = e.message; }
+};
 $('profcard').onclick = async (e) => {
   const t = e.target.closest('[data-tab]'), go = e.target.closest('[data-gopen]'), id = e.target.id;
   if (t) { tab = t.dataset.tab; loadFeed(); }
-  if (go) { gid = +go.dataset.gopen; view = 'group'; loadFeed(); window.scrollTo(0, 0); }
+  const gt = e.target.closest('[data-gtab]');
+  if (gt) { gtab = gt.dataset.gtab; loadFeed(); }
+  if (id === 'gedit') openGroupEdit();
+  if (go) { gid = +go.dataset.gopen; gtab = 'discussion'; view = 'group'; loadFeed(); window.scrollTo(0, 0); }
   if (id === 'pedit') openEdit();
   if (id === 'pback') { view = 'feed'; loadFeed(); }
   try {
-    if (id === 'gcreate') { const g = await api('/groups', 'POST', { name: $('gname').value, description: $('gdesc').value }); gid = g.id; view = 'group'; loadFeed(); }
+    if (id === 'gcreate') { const g = await api('/groups', 'POST', { name: $('gname').value, description: $('gdesc').value }); gid = g.id; gtab = 'discussion'; view = 'group'; loadFeed(); }
     if (id === 'gback') { view = 'groups'; loadFeed(); }
     if (id === 'gjoin') { await api(`/groups/${gid}/join`, 'POST'); loadFeed(); }
     if (id === 'gleave') { await api(`/groups/${gid}/join`, 'DELETE'); loadFeed(); }
