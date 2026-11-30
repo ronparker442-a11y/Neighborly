@@ -110,6 +110,7 @@ body.grouplist #composer,body.grouplist #feed,body.grouplist aside{display:none}
 <button id="newcode" style="margin-bottom:10px">Make a new recovery code</button>
 <div class="err" id="perr" role="alert"></div>
 <div class="row"><button class="primary" id="psave">Save profile</button><button id="pcancel">Cancel</button></div></div></dialog>
+<dialog id="invdlg"><div style="width:min(380px,82vw)"><h2 style="margin:0 0 8px">Invite friends</h2><p class="when">Only your friends who are not in this group yet are listed.</p><div id="invlist"></div><div class="row" style="margin-top:12px"><button class="primary" id="invdone">Done</button></div></div></dialog>
 <dialog id="gdlg"><div style="width:min(420px,82vw)"><h2 style="margin:0 0 12px">Edit group</h2>
 <div id="gcovprev" class="cover" style="height:90px;border-radius:8px;margin-bottom:8px"></div>
 <div class="row" style="margin-bottom:12px"><button id="gcover">Upload cover photo</button><button id="grmcover">Remove cover</button><input id="gcoverfile" type="file" accept="image/*" class="hidden"></div>
@@ -158,6 +159,7 @@ $('signin').onclick = () => authenticate('in');
 $('out').onclick = logout;
 
 async function loadFeed() {
+  api('/invites').then((i) => { $('navgroups').textContent = i.length ? `Groups (${i.length})` : 'Groups'; }).catch(() => {});
   document.body.classList.toggle('grouplist', view === 'groups');
   if (view === 'groups') return renderGroups();
   let posts, friendList = [];
@@ -227,9 +229,9 @@ $('navgroups').onclick = () => { view = 'groups'; loadFeed(); };
 
 async function renderGroups() {
   document.body.classList.remove('prof', 'notposts'); $('profside').innerHTML = '';
-  const gs = await api('/groups'), mine = gs.filter((g) => g.member), other = gs.filter((g) => !g.member);
-  const row = (g) => `<div class="person"><span><b>${esc(g.name)}</b><div class="when">${g.memberCount} ${g.memberCount === 1 ? 'member' : 'members'}${g.description ? ', ' + esc(g.description) : ''}</div></span><button data-gopen="${g.id}">${g.member ? 'Open' : 'View'}</button></div>`;
-  $('profcard').innerHTML = `<section class="card"><b>Create a group</b><input id="gname" placeholder="Group name" maxlength="60" style="margin:8px 0"><input id="gdesc" placeholder="What is it about?" maxlength="300" style="margin-bottom:8px"><button class="primary" id="gcreate">Create group</button></section>
+  const [gs, invs] = await Promise.all([api('/groups'), api('/invites')]), mine = gs.filter((g) => g.member), other = gs.filter((g) => !g.member);
+  const row = (g) => `<div class="person"><span><b>${esc(g.name)}</b><div class="when">${g.memberCount} ${g.memberCount === 1 ? 'member' : 'members'}${g.description ? ', ' + esc(g.description) : ''}</div></span><span class="row" style="flex-wrap:nowrap"><button data-gopen="${g.id}">${g.member ? 'Open' : 'View'}</button>${g.member ? '' : `<button class="primary" data-gjoin="${g.id}">Join</button>`}</span></div>`;
+  $('profcard').innerHTML = `${invs.length ? `<section class="card"><b>Group invitations</b>${invs.map((i) => `<div class="person"><span><b>${esc(i.name)}</b><div class="when">${esc(i.invitedBy)} invited you</div></span><span class="row" style="flex-wrap:nowrap"><button class="primary" data-gaccept="${i.id}">Accept</button><button data-gdecline="${i.id}">Decline</button></span></div>`).join('')}</section>` : ''}<section class="card"><b>Create a group</b><input id="gname" placeholder="Group name" maxlength="60" style="margin:8px 0"><input id="gdesc" placeholder="What is it about?" maxlength="300" style="margin-bottom:8px"><button class="primary" id="gcreate">Create group</button></section>
     <section class="card"><b>Your groups</b>${mine.length ? mine.map(row).join('') : '<p class="when">You have not joined any groups yet.</p>'}</section>
     <section class="card"><b>Discover groups</b>${other.length ? other.map(row).join('') : '<p class="when">No other groups yet.</p>'}</section>`;
 }
@@ -240,7 +242,7 @@ function groupHead(g) {
   const acts = g.owner ? '<button id="gedit">Edit group</button><button id="gdelete">Delete group</button>' : g.member ? '<button id="gleave">Leave</button>' : '<button class="primary" id="gjoin">Join group</button>';
   return `<section class="card" style="padding:0;overflow:hidden">
     <div class="cover" style="height:clamp(120px,26vw,240px);${cov}"></div>
-    <div style="padding:14px 20px"><div class="head" style="justify-content:space-between;flex-wrap:wrap;align-items:flex-start"><div><h2 style="margin:0">${esc(g.name)}</h2><div class="when">Group, ${n} ${n === 1 ? 'member' : 'members'}, created ${since}</div></div><div class="row"><button id="gback">All groups</button>${acts}</div></div>
+    <div style="padding:14px 20px"><div class="head" style="justify-content:space-between;flex-wrap:wrap;align-items:flex-start"><div><h2 style="margin:0">${esc(g.name)}</h2><div class="when">Group, ${n} ${n === 1 ? 'member' : 'members'}, created ${since}</div></div><div class="row"><button id="gback">All groups</button>${g.member ? '<button id="ginvite">Invite friends</button>' : ''}${acts}</div></div>
     <div class="row" style="margin-top:10px">${g.members.slice(0, 12).map((m) => `<span title="${esc(m.name)}">${avatar(m.avatar, m.name, 'sm')}</span>`).join('')}</div></div>
     <nav class="tabs" aria-label="Group sections">${tabs.map(([k, l]) => `<button data-gtab="${k}" class="${gtab === k ? 'on' : ''}" aria-current="${gtab === k}">${l}</button>`).join('')}</nav></section>`;
 }
@@ -274,6 +276,19 @@ $('gcoverfile').onchange = async (e) => {
   catch { $('geerr').textContent = "That file couldn't be read as an image."; }
 };
 $('gecancel').onclick = () => $('gdlg').close();
+async function openInvite() {
+  $('invlist').innerHTML = '<p class="when">Loading...</p>'; $('invdlg').showModal();
+  try {
+    const fs = await api(`/groups/${gid}/invitable`);
+    $('invlist').innerHTML = fs.length ? fs.map((f) => `<div class="person"><span class="head">${avatar(f.avatar, f.name, 'sm')}${esc(f.name)}</span><button data-inv="${f.id}" ${f.invited ? 'disabled' : ''}>${f.invited ? 'Invited' : 'Invite'}</button></div>`).join('') : '<p class="when">No friends to invite. Add some friends first, or they are already members.</p>';
+  } catch (e) { $('invlist').textContent = e.message; }
+}
+$('invlist').onclick = async (e) => {
+  const b = e.target.closest('[data-inv]');
+  if (!b || b.disabled) return;
+  try { await api(`/groups/${gid}/invite`, 'POST', { userId: +b.dataset.inv }); b.textContent = 'Invited'; b.disabled = true; } catch (err) { alert(err.message); }
+};
+$('invdone').onclick = () => $('invdlg').close();
 $('gesave').onclick = async () => {
   try {
     const d = { name: $('gename').value, description: $('gedesc').value, rules: $('gerules').value };
@@ -287,6 +302,13 @@ $('profcard').onclick = async (e) => {
   const gt = e.target.closest('[data-gtab]');
   if (gt) { gtab = gt.dataset.gtab; loadFeed(); }
   if (id === 'gedit') openGroupEdit();
+  const gj = e.target.closest('[data-gjoin]'), ga = e.target.closest('[data-gaccept]'), gd = e.target.closest('[data-gdecline]');
+  try {
+    if (gj) { await api(`/groups/${gj.dataset.gjoin}/join`, 'POST'); loadFeed(); }
+    if (ga) { await api(`/groups/${ga.dataset.gaccept}/join`, 'POST'); loadFeed(); }
+    if (gd) { await api(`/groups/${gd.dataset.gdecline}/invite/decline`, 'POST'); loadFeed(); }
+    if (id === 'ginvite') openInvite();
+  } catch (err) { alert(err.message); }
   if (go) { gid = +go.dataset.gopen; gtab = 'discussion'; view = 'group'; loadFeed(); window.scrollTo(0, 0); }
   if (id === 'pedit') openEdit();
   if (id === 'pback') { view = 'feed'; loadFeed(); }
